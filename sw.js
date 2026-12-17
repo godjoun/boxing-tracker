@@ -1,8 +1,8 @@
 'use strict';
 const PREFIX='punch-era-boxing-tracker-';
-const CACHE=PREFIX+'15f76e502398a0';
+const CACHE=PREFIX+'ec646dd8ea68';
 const base=self.registration.scope;
-const urls=["cover.jpg", "engine-427225eef2ce.js", "grid.webp", "icon-180.png", "icon-192.png", "icon-512.png", "index.html", "manifest.webmanifest", "naru-bold.woff", "naru.woff", "night.webp", "phone.png", "ring-italic.woff", "ring.woff", "screen-6883c729ad87.css", "trainer-f1b4cc9b8e1a.js"].map(path=>new URL(path,base).href);
+const urls=["cover.jpg", "engine-c3e275389fb9.js", "grid.webp", "icon-180.png", "icon-192.png", "icon-512.png", "index.html", "manifest.webmanifest", "naru-bold.woff", "naru.woff", "night.webp", "phone.png", "ring-italic.woff", "ring.woff", "screen-58cec7a95a79.css", "trainer-151c8100625e.js"].map(path=>new URL(path,base).href);
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(urls.map(url=>new Request(url,{cache:'reload'})))));
 });

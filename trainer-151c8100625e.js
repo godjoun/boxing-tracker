@@ -151,6 +151,10 @@ const storage={
 const app=createApp({storage,cue:queuedCue});
 let pausingTap=false;
 function queuedCue(kind){
+ if(kind==='start'){
+  const a=app.snapshot().state.active;
+  if(a&&lookup(a.routine)?.moves&&(coachFrame?.id===a.id?coachFrame.prefer:plans.voices?.[a.routine]!==false)&&ringSpeech.ready()){quietBell();return}
+ }
  if(pausingTap&&kind!=='complete')return;
  const token=++cueEpoch,before=app.clock();
  if(document.visibilityState!=='visible'||before.error)return;
@@ -787,7 +791,7 @@ function introAction(k,id){
 function getPanels(r){
  if(r.challenge)return [['rounds','라운드 미션'],['timing','훈련 설정']];
  if(r.parent)return [['rounds','훈련 순서'],['guide','매뉴얼'],['timing','훈련 설정']];
- if(r.moves)return [['speed','동작과 속도'],['timing','훈련 설정']];
+ if(r.moves)return [['speed','동작·음성·속도'],['timing','훈련 설정']];
  if(PROGRAMS[baseOf(r)])return [['path','커리큘럼'],['guide','매뉴얼'],['timing','훈련 설정']];
  return [['timing','훈련 설정']];
 }
@@ -987,6 +991,7 @@ function setUp(id,fromCombo=false,opt={}){
   prep:fromCombo?(comboSetup.prep??prepFor(r)):prepFor(r),moves:r.moves?.slice(),tone:(fromCombo?comboSetup.tone:null)??app.snapshot().state.tone,
   voice:(fromCombo?comboSetup.voice:undefined)??plans.voices?.[id]??true,
   beat:(fromCombo?comboSetup.beat:undefined)??beatFor(id)};
+ if(r.stopwatch)gpsDraft=false;
  const combo=draft.base==='combo',simple=draft.base==='timer',root=!combo&&!simple&&!r.parent&&!r.challenge;
  const rows=[['rounds','라운드 수'],['work','운동 시간'],['rest','휴식 시간'],['prep','시작 준비']].filter(([k])=>!r.challenge||k!=='rounds').map(([k,t])=>'<div class="adjust"><b>'+t+'</b>'+tool('down-'+k,'minus',t+' 줄이기')+'<output aria-label="'+t+'" id="val-'+k+'"></output>'+tool('up-'+k,'plus',t+' 늘리기')+'</div>').join('');
  const presets=simple?'<div class="fastModes" role="group" aria-label="타이머 프리셋">'+[3,6,9,12,0].map(n=>'<button data-act="quickClock" data-n="'+n+'" aria-label="'+(n?n+'라운드 프리셋':'인터벌 프리셋')+'">'+(n?n+'R':'인터벌')+'</button>').join('')+'</div><p id="fastTiming" class="hint" aria-live="polite"></p>':'';
@@ -999,7 +1004,7 @@ function setUp(id,fromCombo=false,opt={}){
  if(r.challenge)content.rounds='<div id="sessionRounds"></div>'+para('라운드마다 화면에 표시된 동작을 반복하세요. 준비 시간과 휴식은 운동 기록에서 빠져요.','hint space1');
  else if(!simple&&!combo)content.guide=manualPanel(r);
  if(r.parent)content.rounds=r.stopwatch?roadOrder(r):lessonOutline(r);
- if(combo)content.speed='<div class="configTitle"><strong>동작 순서</strong>'+mini('reedit','동작 수정','blue')+'</div><div class="stepWords ownSteps">'+stepsMarkup(r.moves)+'</div>'+rhythmSelect()+audioForm();
+ if(combo)content.speed=audioForm()+'<div class="configTitle"><strong>동작 순서</strong>'+mini('reedit','동작 수정','blue')+'</div><div class="stepWords ownSteps">'+stepsMarkup(r.moves)+'</div>'+rhythmSelect();
  if(opt.intro)draft.intro=true;
  const last=courseHistory.at(-1)?.state.base||r.parent;
  const up=comboReturn?tool('exitMix','back','이전 훈련으로 돌아가기'):last?tool('backTree','back',PROGRAMS[last].name+' 커리큘럼으로 돌아가기'):draft.intro?'<button class="iconbtn" data-act="introMonth" data-id="'+draft.base+'" aria-label="4주 입문 과정으로 돌아가기">'+icon('back',22)+'</button>':'';
@@ -1007,7 +1012,7 @@ function setUp(id,fromCombo=false,opt={}){
  const title=getSheetTitle(draft.base);
  const heading='<div class="workTitle">'+up+(!up&&!simple?thumb(r):'')+
   '<div><h2 id="sheetTitle" tabindex="-1">'+title+'</h2>'+(sub?'<p>'+esc(sub)+'</p>':'')+'</div>'+tool('close','cross','닫기')+'</div>';
- const foot='<div class="planFoot"><p id="planError" role="alert"></p><div class="sum"><span id="sessionLabel"></span><b id="totalTime" aria-live="polite"></b></div>'+
+ const foot='<div class="planFoot">'+(r.stopwatch?gpsChoice():'')+'<p id="planError" role="alert"></p><div class="sum"><span id="sessionLabel"></span><b id="totalTime" aria-live="polite"></b></div>'+
  '<div class="sheetBtns">'+action('laterPlan',combo?'콤보 저장':'저장만 하기','alt')+action('beginPlan',icon('play',17)+(combo?'따라 하기':r.stopwatch?'로드워크 시작':root?'기본 훈련 시작':'운동 시작'))+'</div></div>';
  dlg.innerHTML='<div class="sheetIn workoutInfo'+(simple?' timerSetup':'')+'">'+heading+tabsFor(items,first)+'<div class="planBody">'+buildPanelTabs(items,content,first)+'</div>'+foot+'</div>';
  selectedPane='';paneScroll={...opt.back?.scroll};
@@ -1051,13 +1056,17 @@ function updateTimer(){
  const wrap=el('focusPreview');
  if(wrap)wrap.innerHTML=roundRows(r);
 }
-function launchPlan(id){
+function launchPlan(id,wantGps=false){
  if(!lookup(id)||app.snapshot().state.active)return;
  cueEpoch++;selected=id;
  if(lookup(id).stopwatch&&app.snapshot().state.tone)unlockAudio();
  if(dlg.open)dlg.close();
  if(!app.start(id)){render('home');focusButton('retry');return}
- if(lookup(id).stopwatch){render('train');return}
+ if(lookup(id).stopwatch){
+  if(wantGps)gpsWanted=app.snapshot().state.active.id;
+  render('train');return
+ }
+ ringSpeech.refresh();ringSpeech.retry();
  if(app.snapshot().state.tone)unlockAudio();
  prepSeconds=prepFor(lookup(id));if(prepSeconds>0){beginPrep();return}
  app.useTimer(document.visibilityState==='visible');render('train');
@@ -1080,7 +1089,7 @@ function commitPlan(start){
   if(draft.tone)unlockAudio();else quietBell();
   pausingTap=true;try{if(!app.setTone()){render('home');return}}finally{pausingTap=false}
  }
- if(start){launchPlan(r.id);return}
+ if(start){launchPlan(r.id,r.stopwatch&&gpsDraft);return}
  if(r.base==='combo'){category='mine';render('library');if(page==='library')ccAfterSave(r,persisted);return}
  else render('home');
  toast(!persisted?'설정을 저장했어요. 홈 선택은 이번에만 적용돼요.':r.base==='combo'?'내 콤보에 저장했어요.':'저장했어요. 홈에서 시작할 수 있어요.');
@@ -1125,11 +1134,13 @@ const moveTypes=[
 function editCombo(r=null,id=null,keepSource=false){
  if(!keepSource)comboReturn=null;
  ccPick=-1;ccUndo=[];
- comboOrigin=id;comboMoves=r?.moves?.slice()||[];comboSetup=r||{rounds:3,work:120,rest:30};
+ comboOrigin=id;comboMoves=r?.moves?.slice()||[];comboSetup={...(r||{rounds:3,work:120,rest:30})};
+ comboSetup.tone??=app.clock().tone;comboSetup.voice??=plans.voices?.[id]??true;
+ ringSpeech.refresh();
  const types=moveTypes.map(([label],i)=>'<button data-act="moveType" data-i="'+i+'" aria-pressed="'+(i===0)+'">'+label+'</button>').join('');
  const groups=moveTypes.map(([name,ids],i)=>'<div class="moveGrid" data-group="'+i+'" aria-label="'+name+'" role="group" '+(i?'hidden':'')+'>'+ids.map(k=>'<button data-act="addMove" data-i="'+k+'">'+movePalette[k]+(k===12?'<small>앞손</small>':k===13?'<small>뒷손</small>':'')+'</button>').join('')+'</div>').join('');
  const back=comboReturn?'<button class="returnMix" data-act="exitMix">'+icon('back',18)+PROGRAMS[comboReturn.entry.state.base].name+' 돌아가기</button>':'';
- dialog(id?'콤보 수정':'콤보 만들기','<div class="planBody composer">'+back+'<div class="comboTop"><span id="moveCount"></span>'+mini('ccUndo','되돌리기','blue')+mini('clearMoves','비우기','blue')+'</div><div id="comboSeq" aria-live="polite"></div><div id="ccOps" role="group" aria-label="선택한 동작 편집" hidden>'+mini('ccBefore',icon('back',15)+'앞으로','blue')+mini('ccAfter','뒤로'+icon('forward',15),'blue')+mini('ccDelete','빼기','danger')+mini('ccDone','완료','blue')+'</div><p class="hint" id="ccHint" role="status"></p><div class="moveType" role="group" aria-label="동작 종류">'+types+'</div>'+groups+'<details class="freeMove"><summary>기타 · 직접 입력 '+icon('down',17)+'</summary><div class="freeRow"><input id="freeText" placeholder="동작 이름" aria-label="동작 직접 입력" maxlength="14" autocomplete="off">'+mini('addFree','추가','blue')+'</div></details><p id="planError" role="alert"></p></div><div class="planFoot">'+action('comboSetup','동작과 속도 확인'+icon('chev',18))+'</div>');
+ dialog(id?'콤보 수정':'콤보 만들기','<div class="planBody composer">'+back+editorSpeech()+'<div class="comboTop"><span id="moveCount"></span>'+mini('ccUndo','되돌리기','blue')+mini('clearMoves','비우기','blue')+'</div><div id="comboSeq" aria-live="polite"></div><div id="ccOps" role="group" aria-label="선택한 동작 편집" hidden>'+mini('ccBefore',icon('back',15)+'앞으로','blue')+mini('ccAfter','뒤로'+icon('forward',15),'blue')+mini('ccDelete','빼기','danger')+mini('ccDone','완료','blue')+'</div><p class="hint" id="ccHint" role="status"></p><div class="moveType" role="group" aria-label="동작 종류">'+types+'</div>'+groups+'<details class="freeMove"><summary>기타 · 직접 입력 '+icon('down',17)+'</summary><div class="freeRow"><input id="freeText" placeholder="동작 이름" aria-label="동작 직접 입력" maxlength="14" autocomplete="off">'+mini('addFree','추가','blue')+'</div></details><p id="planError" role="alert"></p></div><div class="planFoot">'+action('comboSetup','음성·속도 확인'+icon('chev',18))+'</div>');
  drawCombo();el('sheetTitle').tabIndex=-1;el('sheetTitle').focus({preventScroll:true});
 }
 let ccPick=-1,ccUndo=[];
@@ -1142,7 +1153,7 @@ function ccAdd(n){
  ccSnapshot();
  if(ccPick>=0)comboMoves[ccPick]=n;
  else comboMoves.push(n);
- ccPick=-1;drawCombo();
+ ccPick=-1;drawCombo();if(comboSetup.tone&&comboSetup.voice)editorSay(n);
 }
 function ccEdit(k,i){
  if(k==='ccUndo'){
@@ -1805,7 +1816,7 @@ function mainAction(k,b,s){
  if(k==='backBook'){render('home');window.scrollTo(0,homeY);return true}
  if(s.state.active||s.error)return false;
  if(courseAction(k,b))return true;
- if(k==='editTimer'){const r=lookup(selected);if(r?.coach)openCorner(r);else setUp(selected,false,{tab:'timing'});return true}
+ if(k==='editTimer'){const r=lookup(selected);if(r?.coach)openCorner(r);else setUp(selected,false,{tab:r?.moves?'speed':'timing'});return true}
  if(k==='seeRoutine'){setUp(preferred(b.dataset.key)?.id||b.dataset.key);return true}
  if(k==='openRoad'){setUp('run:road');return true}
  if(k==='useSimple'){setUp(plans.choices.timer||'timer-3-180-60');return true}
@@ -1829,7 +1840,7 @@ function mainAction(k,b,s){
 
 function historyItem(r,idx){
  const rt=lookup(r.routine),when=new Date(r.date);
- return '<button class="trainingRow" data-act="detail" data-idx="'+idx+'">'+thumb(rt)+'<span class="rowText"><b>'+rt.name+'</b><small>'+dateShort(r.date)+' · '+pad(when.getHours())+':'+pad(when.getMinutes())+'</small></span><span class="rowRight"><b>'+durationText(seconds(r))+'</b><small>'+(rt.stopwatch?'자유 시간':r.done+'R · '+(full(r)?'완료':'일부 완료'))+'</small></span>'+icon('chev',16)+'</button>';
+ return '<button class="trainingRow" data-act="detail" data-idx="'+idx+'">'+thumb(rt)+'<span class="rowText"><b>'+rt.name+'</b><small>'+dateShort(r.date)+' · '+pad(when.getHours())+':'+pad(when.getMinutes())+'</small></span><span class="rowRight"><b>'+durationText(seconds(r))+'</b><small>'+(rt.stopwatch?(gpsRead(r)?.meters?gpsKM(gpsRead(r).meters):'자유 시간'):r.done+'R · '+(full(r)?'완료':'일부 완료'))+'</small></span>'+icon('chev',16)+'</button>';
 }
 const eraPrefix='punch-era:my-era:v1:',eraGoals=[9,12,15,21],eraFeels=['컨디션 좋음','보통','피곤함','몸 무거움','근육통'],eraStyles=['잽','풋워크','콤비네이션','디펜스','바디','리듬'];
 const eraGet=k=>{try{return localStorage.getItem(eraPrefix+k)}catch{return null}};
@@ -1983,7 +1994,7 @@ function result(s){
  return '<section class="finish"><div class="finishTop">'+brand()+tool(up,'cross','닫기')+'</div><div class="finishMain"><p>'+(detail?dayText(r.date):dateShort(r.date))+'</p><h1 tabindex="-1">'+title+'</h1><p class="saveLine">'+icon('verified',19)+saved+'</p>'+
  '<div class="resultPhoto"><div class="finishCaption"><b>'+(detail?localClock(new Date(r.date))+' 운동 기록':rt.name)+'</b>'+pick+'</div>'+
  '<strong>'+runTime(seconds(r))+'</strong><p>'+stamp+'</p></div>'+
- (!detail?finishMilestone(s,r):'')+warn(s)+roadLapDetails(r)+eraFeelRow(r)+priorRoundLine(s.state.history,r,rt)+nextLesson(r,s)+
+ (!detail?finishMilestone(s,r):'')+warn(s)+gpsReport(r)+roadLapDetails(r)+eraFeelRow(r)+priorRoundLine(s.state.history,r,rt)+nextLesson(r,s)+
  '<div class="resultOpts">'+action('storypic',icon('share',19)+(ok&&!rt.moves&&!rt.stopwatch?'기록·루틴 공유':'기록 공유'),'alt')+action('video',icon('video',21)+'영상 분석','alt')+'</div>'+
  action(up,detail?(recapOrigin?(recapOrigin.source==='single'?'홈으로 돌아가기':'하루 기록으로 돌아가기'):'기록으로 돌아가기'):'확인')+(!detail?mini('record','운동 기록 보기'+icon('chev',17),'centerAct'):!s.state.active&&!s.error?mini('repeat','이 훈련 다시 열기'+icon('chev',17),'centerAct'):'')+'</div></section>';
 }
@@ -2004,6 +2015,151 @@ function layout(s){
  head.innerHTML='<button class="brandbtn" data-act="home" aria-label="PUNCH ERA 훈련 홈">'+brand()+'</button>'+
   '<div class="wideTabs">'+navigation()+'</div><div class="tools">'+bell(s)+tool('prefs','setting','설정')+'</div>';
  nav.innerHTML=navigation();
+}
+
+// A session keeps just the most recent fix and an anchor in RAM. Break the line on gaps.
+function newTrack(meters=0,covered=0){
+ let anchor=null,last=null,skip=false;
+ const gap=()=>{last=anchor=null;skip=true};
+ function distance(a,b){
+  const rad=Math.PI/180,lat=(b.y-a.y)*rad,lng=(b.x-a.x)*rad;
+  return 12742000*Math.asin(Math.min(1,Math.sqrt(Math.sin(lat/2)**2+Math.cos(a.y*rad)*Math.cos(b.y*rad)*Math.sin(lng/2)**2)));
+ }
+ function fix(pos,now){
+  const c=pos?.coords,t=pos?.timestamp,y=c?.latitude,x=c?.longitude,q=c?.accuracy;
+  if(![x,y,q,t].every(Number.isFinite)||Math.abs(x)>180||Math.abs(y)>90||q<=0||q>25||now-t>8000||t-now>1500)return 'weak';
+  if(last&&t<=last.t)return 'old';
+  const pt={x,y,t,q};
+  if(last&&t-last.t>12000)gap();
+  if(!last){last=anchor=pt;return 'first'}
+  const dt=(t-last.t)/1000;
+  if(dt<.35)return 'old';
+  if(distance(last,pt)>Math.max(9*dt,Math.max(q,last.q),9))return 'jump';
+  const m=distance(anchor,pt),threshold=Math.max(3.5,Math.max(q,anchor.q)*.95);
+  if(m>9*(t-anchor.t)/1000&&m>=threshold)return 'jump';
+  covered+=dt;last=pt;
+  if(Number.isFinite(c.speed)&&c.speed>=0&&c.speed<.45){anchor=pt;return 'still'}
+  if(m<threshold)return 'still';
+  meters+=m;anchor=pt;return 'ok';
+ }
+ return {fix,gap,read:()=>({meters,covered,partial:skip,last:last?.t})};
+}
+const gpsKey=id=>'punch-era:run-metrics:v1:'+encodeURIComponent(id);
+let gpsCached=null,gps=null,gpsDraft=false,gpsTicket=0,watch=null,gpsWanted=null,gpsNotice='',gpsSaveError=false;
+function gpsRead(r){
+ try{
+  const m=JSON.parse(localStorage.getItem(gpsKey(r.id)));
+  if(m&&m.routine===r.routine&&Number.isFinite(m.meters)&&m.meters>=0&&Number.isFinite(m.covered)&&m.covered>=0&&m.covered<1e8&&m.meters<=m.covered*9+1&&typeof m.partial==='boolean')return m;
+ }catch{}
+ return null;
+}
+function gpsPersist(){
+ if(!gps)return;
+ const {meters,covered,partial}=gps.track.read();
+ if(!meters&&!covered)return;
+ try{
+  localStorage.setItem(gpsKey(gps.id),JSON.stringify({routine:gps.routine,meters,covered,partial:partial||gps.partial}));
+  gpsSaveError=false;
+ }catch{gpsSaveError=true}
+}
+function gpsStop(){
+ ++gpsTicket;
+ if(watch!=null){try{navigator.geolocation.clearWatch(watch)}catch{}}
+ watch=null;
+}
+function gpsBreak(){
+ gpsStop();
+ if(gps){gps.track.gap();gpsPersist()}
+}
+function gpsSignal(s){
+ const a=s.state.active;
+ return !!(a?.phase==='road'&&gpsWanted===a.id&&s.running&&!s.error&&page==='train'&&document.visibilityState==='visible');
+}
+function gpsWatch(s){
+ if(!gpsSignal(s)||watch!=null)return;
+ const a=s.state.active;
+ if(!gps||a.id!==gps.id){
+  const m=gpsRead(a);
+  gps={id:a.id,routine:a.routine,track:newTrack(m?.meters,m?.covered),partial:!!m||s.elapsed>0};
+  gpsSaveError=false;
+ }
+ gpsNotice='위치 신호 찾는 중';
+ const token=++gpsTicket,opened=Date.now();
+ const fail=e=>{
+  if(token!==gpsTicket)return;
+  if(e?.code===1||e?.code===0){
+   gpsBreak();gpsWanted=null;
+   gpsNotice=e.code===1?'위치 권한 꺼짐 · 시간만 측정':'위치 사용 불가 · 시간만 측정';
+   roundWake.stop();
+  }else{gps.track.gap();gpsPersist();gpsNotice='신호 약함 · 거리 측정 대기'}
+  gpsPaint();
+ };
+ try{
+  if(!globalThis.isSecureContext||!navigator.geolocation?.watchPosition)return fail({code:0});
+  const id=navigator.geolocation.watchPosition(p=>{
+   if(token!==gpsTicket||!gpsSignal(app.snapshot())||p.timestamp<opened-250)return;
+   const status=gps.track.fix(p,Date.now());
+   if(status==='old')return;
+   if(status==='first'&&Date.now()-opened>4500)gps.partial=true;
+   gpsNotice=status==='weak'||status==='jump'?'신호 약함 · 거리 측정 대기':'GPS 측정 중';
+   gpsPersist();gpsPaint();
+  },fail,{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+  if(token===gpsTicket)watch=id;else navigator.geolocation.clearWatch(id);
+ }catch{fail({code:0})}
+}
+function gpsSync(s){
+ const a=s.state.active;
+ if(!a||a.phase!=='road'||gps&&a.id!==gps.id){
+  gpsStop();gps=null;gpsWanted=null;gpsNotice='';gpsSaveError=false;
+ }
+ gpsCached=a?.phase==='road'&&!gps?gpsRead(a):null;
+ if(a?.phase!=='road')return;
+ if(!gpsSignal(s)){
+  if(watch!=null){
+   gpsStop();
+   if(gps){
+    const m=gps.track.read();
+    gps={...gps,track:newTrack(m.meters,m.covered),partial:gps.partial||m.partial};
+    gpsPersist();
+   }
+  }
+ }else gpsWatch(s);
+ roundWake.sync(!!(wakeChoice&&gpsSignal(s)));
+ gpsPaint();
+}
+function gpsKM(m){return m<999.5?Math.round(m)+' m':(m/1000).toFixed(2)+' km'}
+function gpsPace(m){
+ if(m.meters<49.99||m.covered<10)return '–:––';
+ const n=Math.round(1000*m.covered/m.meters);
+ return Math.floor(n/60)+':'+pad(n%60);
+}
+function gpsPaint(){
+ const box=el('gpsStats');if(!box)return;
+ const clock=app.clock(),on=gpsWanted!=null;
+ const m=gps?.track.read()||gpsCached;
+ box.hidden=!on&&!m?.meters;
+ const set=(k,v)=>{const e=el(k);if(e&&e.textContent!==v)e.textContent=v};
+ set('gpsDistance',m?gpsKM(m.meters):'0 m');set('gpsPace',m?gpsPace(m):'–:––');
+ const lost=on&&clock.running&&m?.last!=null&&Date.now()-m.last>12000;
+ if(lost){gps.track.gap();gpsPersist();gpsNotice='신호 약함 · 거리 측정 대기'}
+ let status=on?(!clock.running?'GPS 일시정지':gpsNotice):gpsNotice||'시간만 측정';
+ if(on&&clock.running&&status==='GPS 측정 중')status+=(m?.partial||gps?.partial?' · 일부 구간':' · 화면을 켜 두세요');
+ set('gpsStatus',gpsSaveError?'거리 저장 공간 부족':status);
+ set('gpsSwitch',on?'GPS 끄기':'GPS 켜기');
+ el('gpsSwitch')?.setAttribute('aria-pressed',String(on));
+}
+function gpsPanel(){
+ return '<div id="gpsStats" class="gpsStats" hidden><div><small>측정 거리</small><b id="gpsDistance">0 m</b></div><div><small>평균 페이스 /km</small><b id="gpsPace">–:––</b></div></div><div class="gpsRow"><span id="gpsStatus" role="status">시간만 측정</span><button id="gpsSwitch" data-act="gpsSwitch" aria-pressed="false">GPS 켜기</button></div>';
+}
+function gpsReport(r){
+ if(!r.routine.startsWith('run:'))return '';
+ const m=gps?.id===r.id?{...gps.track.read(),partial:gps.partial||gps.track.read().partial}:gpsRead(r);
+ if(!m||!m.meters)return '';
+ const partial=m.partial||r.elapsed-m.covered>6;
+ return '<div class="gpsReport"><div class="gpsStats"><div><small>GPS 거리</small><b>'+gpsKM(m.meters)+'</b></div><div><small>평균 페이스 /km</small><b>'+gpsPace(m)+'</b></div></div><p>'+(gps?.id===r.id&&gpsSaveError?'거리 저장 실패 · ': '')+(partial?'일부 구간 · ':'')+'신호가 잡힌 '+runTime(Math.floor(m.covered))+' 기준'+(gpsPace(m)==='–:––'?' · 50m 및 10초부터 페이스 표시':'')+'</p></div>';
+}
+function gpsChoice(){
+ return '<button class="gpsChoice" type="button" data-act="gpsChoice" aria-pressed="false">'+icon('road',19)+'GPS 거리 측정<span>꺼짐</span></button><p class="gpsNote">이번 운동만 · 화면을 열어 두세요. 좌표와 경로는 저장하지 않아요.</p>';
 }
 
 function runTime(n){
@@ -2066,14 +2222,14 @@ function roadTimer(s){
  return '<section class="timerPage roadRun"><div class="timerHead">'+(on?icon('road',24):tool('home','back','멈추고 홈으로'))+'<b>'+r.name+'</b>'+bell(s)+'</div>'+liveClock()+
  '<div class="midClock"><div class="phasePill"><i></i>'+(s.error?'저장 확인 필요':on?'로드워크 중':'일시정지')+'</div>'+
  '<h1 tabindex="-1" class="roadTitle">운동 시간</h1><div id="time" class="'+(s.elapsed>=3600?'wideRun':'')+'" role="timer" aria-live="off">'+runTime(s.elapsed)+'</div>'+
- '<p class="roundIndex">'+(on?'화면을 잠가도 시간이 이어져요.':'멈춰 있는 시간은 제외해요.')+'</p></div>'+
+ gpsPanel()+'</div>'+
  '<div class="timerActions">'+warn(s)+(s.error?'':roadLapControls(s)+'<div class="runButtons">'+action(on?'pause':'run',icon(on?'pause':'play',20)+(on?'일시정지':'계속하기'),on?'hold':'')+
  action('endRun',icon('stop',19)+'종료','out')+'</div>')+'</div></section>';
 }
 function roadSettings(){
  return '<div class="runMode">'+icon('timer',27)+'<div><h3>스톱워치</h3><p>00:00부터 시간을 재요. 달리는 중 ‘구간 기록’을 누르면 시간을 멈추지 않고 구간을 나눠요.</p></div></div>'+
  '<div class="toneRow"><button id="sheetTone" data-act="sheetTone"></button></div>'+
- '<p class="muted">화면을 잠가도 시간이 이어져요. 알림을 켜면 시작과 종료 때 벨이 울려요.</p>';
+ '<p class="muted">화면을 잠그거나 다른 앱으로 이동하면 시간만 측정해요. 거리와 페이스는 이 기기에만 남고 기록 백업에는 시간이 담겨요.</p>';
 }
 function roadOrder(r){
  return '<p class="goalText">내 속도에 맞춰 순서대로 진행하세요.</p><ol class="focusRows">'+r.focus.map((v,i)=>'<li><span class="orderId">'+pad(i+1)+'</span><strong>'+esc(v)+'</strong></li>').join('')+'</ol>';
@@ -2091,7 +2247,7 @@ function timer(s){
  else if(!s.error)actions=(s.running?'':para(s.notice.includes('화면이')?'화면을 벗어나면 멈춰요. 지금 이어갈 수 있어요.':'완료한 라운드만 기록할 수 있어요.','pauseNote'))+
    action(s.running?'pause':'run',s.running?icon('pause',24)+'일시정지':icon('play',24)+'이어서 시작',s.running?'hold':'')+
    (!s.running?mini('finish',a.done?'여기까지 기록':'훈련 종료','stopBtn'):'');
- return '<section class="timerPage '+(rest?'rest':'')+'"><div class="timerHead">'+(s.running?icon('timer',22):tool('home','back','멈추고 홈으로'))+'<b>'+r.name+'</b>'+bell(s)+'</div>'+liveClock()+
+ return '<section class="timerPage '+(rest?'rest':'')+'"><div class="timerHead">'+(s.running?(r.coach||r.moves?'<button class="liveCoach" data-act="liveCoach" id="liveCoach">음성 켜기</button>':icon('timer',22)):tool('home','back','멈추고 홈으로'))+'<b>'+r.name+'</b>'+bell(s)+'</div>'+liveClock()+
  '<div class="midClock"><div class="phasePill"><i></i>'+status+'</div><h1 tabindex="-1" class="roundNo">'+kicker+'</h1><div id="time" role="timer" aria-live="off">'+timeLabel(s.left)+'</div>'+
  '<div class="meter" aria-hidden="true"><i id="progress" style="width:'+pct+'%"></i></div>'+cue+
  '<p class="roundIndex">'+(rest?'휴식 '+r.rest+'초 · ':'')+a.done+' / '+r.rounds+'라운드 완료</p><p class="coachState" id="coachState" hidden></p></div><div class="timerActions">'+warn(s)+actions+'</div></section>';
@@ -4974,13 +5130,24 @@ for(const id of ['cameraClip','libraryClip'])el(id).addEventListener('change',e=
 function createRingVoice(env,onUpdate){
  let current=null,timer=null,problem=false,api=null,chosen=null;
  try{api=env.speechSynthesis}catch{}
+ let voices=[],key='';
+ try{key=env.localStorage.getItem('punch-era:coach-name')||''}catch{}
+ const identity=v=>v.voiceURI||v.name;
+ const score=v=>(/premium|프리미엄/i.test(v.name)?60:/enhanced|고품질|향상된|natural/i.test(v.name)?40:0)+(v.default?10:0)+(/ko[-_]KR/i.test(v.lang)?2:0);
+ function pick(i){
+  if(!voices[i])return;
+  stop();key=identity(voices[i]);chosen=voices[i];problem=false;
+  try{env.localStorage.setItem('punch-era:coach-name',key)}catch{}
+  onUpdate?.();
+ }
  function refresh(){
   let local=[];
   if(typeof env.SpeechSynthesisUtterance==='function'&&api?.speak&&api.cancel){
    try{local=api.getVoices().filter(v=>v.localService===true&&/^ko(?:[-_]|$)/i.test(v.lang))}catch{}
   }
   const previous=chosen;
-  chosen=local.find(v=>v.default)||local.find(v=>/ko[-_]KR/i.test(v.lang))||local[0]||null;
+  voices=local.sort((a,b)=>score(b)-score(a));
+  chosen=voices.find(v=>identity(v)===key)||voices[0]||null;
   if(!chosen&&current)stop();
   if(chosen&&previous?.name!==chosen.name)problem=false;
   if(previous!==chosen)onUpdate?.();
@@ -4993,7 +5160,7 @@ function createRingVoice(env,onUpdate){
  }
  function speak(word,windowMs,fail,trial=false){
   stop();
-  if(!chosen||!word||windowMs<520||problem&&!trial)return false;
+  if(!chosen||!word||windowMs<490||problem&&!trial)return false;
   if(trial)problem=false;
   const voice=chosen;
   let started=false;
@@ -5002,24 +5169,25 @@ function createRingVoice(env,onUpdate){
   };
   try{
    const u=new env.SpeechSynthesisUtterance(word);
-   u.lang=voice.lang;u.voice=voice;u.rate=windowMs>=1500?1.08:1.23;u.pitch=1;u.volume=1;
+   u.lang=voice.lang;u.voice=voice;u.rate=trial||windowMs>=1500 ? 0.97:windowMs>=950?1.01:1.09;u.pitch=1;u.volume=1;
    current=u;
    u.onend=()=>{if(current!==u)return;current=null;env.clearTimeout(timer);timer=null};
    u.onerror=()=>{if(current===u)retire()};
-   const limit=Math.min(3400,Math.max(440,windowMs-70));
+   const limit=Math.min(trial?10000:3400,Math.max(430,windowMs-45));
    const start=env.performance.now();
    u.onstart=()=>{
     if(current!==u)return;
     const lag=env.performance.now()-start;
-    if(lag>=Math.min(limit-280,trial?1500:480)){retire();return}
+    if(lag>=Math.min(limit-240,trial?1800:560)){retire();return}
     started=true;
    };
    timer=env.setTimeout(()=>{if(current===u){if(!started)retire();else stop()}},limit);
+   if(api.paused)api.resume?.();
    api.speak(u);return true;
   }catch{stop();problem=true;onUpdate?.();return false}
  }
  try{api?.addEventListener?.('voiceschanged',refresh)}catch{}
- return {refresh,speak,stop,available:()=>!!chosen,ready:()=>!!chosen&&!problem};
+ return {refresh,speak,stop,pick,list:()=>voices.map(v=>v.name),index:()=>voices.indexOf(chosen),retry:()=>{problem=false},available:()=>!!chosen,ready:()=>!!chosen&&!problem};
 }
 
 // One attempt per uninterrupted stretch of training. A user pause resets it.
@@ -5186,6 +5354,77 @@ function activeSignal(deck,ms){
  return {i,...deck[i],until:deck[i+1]?.at??Infinity};
 }
 
+function speechOptions(){
+ return '<div class="voicePick" hidden><label for="voiceName">목소리</label><select id="voiceName" aria-label="코치 목소리"></select></div>';
+}
+function paintPicker(active){
+ const box=el('voiceName');if(!box||!dlg.open)return;
+ const names=ringSpeech.list();
+ box.parentElement.hidden=!active||!names.length;
+ const key=JSON.stringify(names);
+ if(box.dataset.choices!==key){
+  box.replaceChildren(...names.map((name,i)=>new Option(name,String(i))));
+  box.dataset.choices=key;
+ }
+ box.disabled=names.length<2;box.selectedIndex=ringSpeech.index();
+}
+function editorSpeech(){
+ const enabled=comboSetup?.tone&&comboSetup.voice;
+ return '<div class="editorSound"><button data-act="listenMove" aria-pressed="'+!!enabled+'">'+icon('speaker',17)+'<span>음성 코치 '+(enabled?'켬':'꺼짐')+'</span></button>'+mini('listenSet','콤보 듣기','blue')+'</div><p class="editorNote" id="listenNote" role="status"></p>';
+}
+const missingVoice='한국어 음성을 찾지 못했어요. 기기에 한국어 음성을 설치한 뒤 다시 눌러 주세요.';
+function editorSay(w){
+ const note=el('listenNote');if(!note||!w)return;
+ const no=()=>{if(dlg.open&&note.isConnected)note.textContent='음성이 안 들리면 기기 음량과 한국어 음성을 확인하세요.'};
+ ringSpeech.refresh();
+ if(!ringSpeech.available()){note.textContent=missingVoice;return}
+ note.textContent=comboSetup.tone&&comboSetup.voice?'':'미리 듣기 중 · 훈련 구령은 음성 코치를 켜세요.';
+ if(!ringSpeech.speak(w,Math.min(9500,1700+w.length*235),no,true))no();
+}
+function editorListen(k,b){
+ if(!el('listenNote')||!dlg.open)return;
+ if(k==='listenSet'){editorSay(comboMoves.join(', ')||'잽, 원투, 가드');return}
+ const v=!(comboSetup.voice&&comboSetup.tone);
+ comboSetup.voice=v;comboSetup.tone=v;
+ b.setAttribute('aria-pressed',String(v));b.querySelector('span').textContent='음성 코치 '+(v?'켬':'꺼짐');
+ el('listenNote').textContent='';
+ if(v)editorSay(comboMoves.at(-1)||'잽, 원투, 가드');
+}
+function liveSpeak(){
+ const f=coachFrame;if(!f?.active||!f.r.moves&&!f.r.coach)return;
+ if(app.clock().tone&&f.prefer&&ringSpeech.ready()){
+  f.prefer=false;stopSample();paintSensor();return;
+ }
+ ringSpeech.refresh();ringSpeech.retry();
+ if(!ringSpeech.available()){toast(missingVoice);return}
+ if(!app.clock().tone){
+  unlockAudio();pausingTap=true;
+  try{if(!app.setTone()){render('train');return}}finally{pausingTap=false}
+ }
+ f.prefer=true;
+ const toggle=main.querySelector('[data-act="tone"]');
+ if(toggle)toggle.outerHTML=bell(app.snapshot());
+ paintSensor();
+ const c=app.clock();
+ if(c.phase==='work'){
+  const t=f.r.work*1000-c.remainingMs;
+  const sig=f.deck?activeSignal(f.deck,t):null;
+  const word=sig?sig.word:stepFor(f.r,c.remainingMs,f.beat).current;
+  const ms=Math.min(c.remainingMs,sig?sig.until-t:f.beat-t%f.beat);
+  if(word&&ms>=650&&!(c.remainingMs<11000&&c.remainingMs>9600))hintSignal(f,c,word,ms,true);
+ }
+}
+function liveLabel(){
+ const b=el('liveCoach');if(!b)return;
+ const f=coachFrame,active=!!(app.clock().tone&&f?.prefer&&ringSpeech.ready());
+ b.textContent=active?'음성 켜짐':'음성 켜기';
+ b.setAttribute('aria-pressed',String(active));
+}
+document.addEventListener('change',e=>{
+ if(e.target.id!=='voiceName'||!dlg.open)return;
+ const i=e.target.selectedIndex;ringSpeech.pick(i);chooseAudio(2);
+});
+
 function cuePref(k,otherwise=true){
  try{const val=localStorage.getItem('punch-era:signal:v1:'+k);return val===null?otherwise:val==='1'}catch{return otherwise}
 }
@@ -5207,21 +5446,22 @@ function stopSample(){
 function coachSettings(){
  const pref=(id,heading,active,desc,extra='')=>'<div class="cornerSetting"><div class="signalRow"><button class="signalSwitch" data-act="'+id+'" aria-pressed="'+active+'">'+heading+'<i></i></button>'+extra+'</div><p>'+desc+'</p></div>';
  return pref('cornerClap','종료 10초 전',clapChoice,'알림음이 켜져 있으면 각 라운드가 끝나기 전에 두 번 울려요.',mini('cornerHear',icon('play',14)+'듣기','blue'))+
- pref('cornerHold','화면 켜짐 유지',wakeChoice,'지원 기기에서 라운드와 휴식 중 자동 잠금을 막아요. 화면을 벗어나면 훈련이 멈춰요. 로드워크는 화면을 잠가도 계속돼요.');
+ pref('cornerHold','화면 켜짐 유지',wakeChoice,'지원 기기에서 라운드와 휴식 중 자동 잠금을 막아요. 화면을 벗어나면 훈련이 멈춰요. 로드워크는 잠그면 시간만 계속 재요.');
 }
 function audioForm(){
  return '<section class="voicePanel"><div class="signalRow"><b>동작 안내</b>'+mini('cornerSample',icon('speaker',17)+'미리 듣기','blue')+'</div>'+
- '<div class="signalChoices" role="group" aria-label="동작 안내">'+['무음','박자음','음성 코치'].map((n,i)=>'<button data-act="cornerAudio" data-i="'+i+'" aria-pressed="false">'+n+'</button>').join('')+'</div><p class="signalText" id="signalText" role="status"></p></section>';
+ '<div class="signalChoices" role="group" aria-label="동작 안내">'+['무음','박자음','음성 코치'].map((n,i)=>'<button data-act="cornerAudio" data-i="'+i+'" aria-pressed="false">'+n+'</button>').join('')+'</div>'+speechOptions()+'<p class="signalText" id="signalText" role="status"></p></section>';
 }
 function currentAudioDraft(){return el('cornerBox')?practiceDraft:el('panel-speed')?draft:null}
 function paintAudio(note=''){
  const t=el('signalText'),d=currentAudioDraft();
  if(!t||!d||!dlg.open)return;
- const fast=d.beat===800,voice=ringSpeech.ready()&&!fast;
- const idx=!d.tone?0:d.voice&&voice?2:1;
+ const fast=d.beat===800,voice=ringSpeech.ready();
+ const idx=!d.tone?0:d.voice?2:1;
+ paintPicker(idx===2);
  dlg.querySelectorAll('[data-act="cornerAudio"]').forEach((b,i)=>{b.setAttribute('aria-pressed',String(i===idx))});
- const text=idx===0?'화면으로만 안내해요.':fast?'0.8초 간격에는 박자음만 지원해요. 음성은 보통이나 천천히를 선택하세요.':!ringSpeech.available()?'이 기기에서 한국어 음성을 찾지 못했어요. 화면과 박자음을 사용하세요.':!ringSpeech.ready()?'음성을 재생하지 못해 박자음으로 안내해요.':'';
- t.textContent=note||text||(idx===1?'동작이 바뀔 때 짧은 박자음이 울려요.':d.moves?'한국어로 읽어요. 긴 동작은 박자음으로 바뀔 수 있어요.':'화면을 보지 않아도 동작을 들을 수 있어요.');
+ const text=idx===0?'무음이에요. 구령을 들으려면 음성 코치를 누르세요.':idx===1?'동작이 바뀔 때 짧은 박자음이 울려요.':!ringSpeech.available()?missingVoice+' 지금은 박자음으로 안내해요.':!voice?'박자음으로 전환했어요. 미리 듣기로 음성을 다시 시도하세요.':fast?'짧은 구령만 읽고 긴 동작은 박자음으로 알려요.':'기기의 미디어 음량을 확인하세요. 긴 동작은 박자음으로 바뀔 수 있어요.';
+ t.textContent=note||text;
  const bellBtn=el('sheetTone');
  if(bellBtn){
   bellBtn.setAttribute('aria-pressed',String(!!d.tone));
@@ -5231,12 +5471,7 @@ function paintAudio(note=''){
 function chooseAudio(i){
  const d=currentAudioDraft();if(!d||![0,1,2].includes(i))return;
  stopSample();
- if(i===2){
-  ringSpeech.refresh();
-  if(d.beat===800||!ringSpeech.available()){
-   paintAudio(d.beat===800?'보통 또는 천천히를 선택한 뒤 음성을 켜세요.':'기기에 한국어 음성이 없어요. 박자음을 선택해 주세요.');return
-  }
- }
+ if(i===2){ringSpeech.refresh();ringSpeech.retry()}
  d.tone=i!==0;d.voice=i===2;
  paintAudio();
  if(i===2)trySignal(false,true);
@@ -5254,19 +5489,20 @@ function trySignal(clap=false,forceVoice=false){
  if(clap){beep();return}
  if(!d)return;
  ringSpeech.refresh();
- if((forceVoice||d.voice||!d.tone)&&d.beat!==800&&ringSpeech.available()){
-  const word=d.moves?.[0]||({rival:'상대 잽',steps:'왼쪽',react:'가드',flow:'원투, 가드'})[d.mode]||'잽';
-  if(ringSpeech.speak(word,2850,()=>{if(previewIndex===n){paintAudio();beep()}},true)){paintAudio('미리 듣기 · '+word);return}
+ if((forceVoice||d.voice||!d.tone)&&ringSpeech.available()){
+  const word=d.moves?.slice(0,3).join(', ')||({rival:'상대 잽',steps:'왼쪽',react:'가드',flow:'원투, 가드'})[d.mode]||'잽';
+  if(ringSpeech.speak(word,5200,()=>{if(previewIndex===n){paintAudio();beep()}},true)){paintAudio('미리 듣기 · '+word+(d.tone?'':' · 현재 무음'));return}
  }
  paintAudio(ringSpeech.ready()?'박자음 미리 듣기':'');beep();
 }
 function paintSensor(){
+ liveLabel();
  const line=el('coachState');if(!line)return;
  const f=coachFrame,tone=app.clock().tone;
  const info=[];
  if(f?.r&&(f.r.moves||f.r.coach)&&f.active){
-  const voice=f.prefer&&ringSpeech.ready()&&f.beat!==800;
-  info.push(!tone?'무음':voice?'음성 코치':'박자음');
+  const voice=f.prefer&&ringSpeech.ready();
+  info.push(!tone?'무음':voice?'음성 코치':f.prefer?'음성 미지원 · 박자음':'박자음');
  }
  const status=roundWake.status();
  if(wakeChoice&&status!=='off'&&status!=='pending')info.push(status==='on'?'화면 켜짐 유지':status==='released'?'화면 유지 해제됨':'자동 잠금 주의');
@@ -5347,9 +5583,9 @@ function syncGuidance(s){
  const live=r&&(r.coach||r.moves);
  const id=a?.id,prior=coachFrame;
  stopSample();
- coachFrame=train?{id,r,active,beat:r.moves?beatFor(r.id):0,prefer:r.coach?cornerVoice:!!(r.moves&&plans.voices?.[r.id]),round:a.done,
+ coachFrame=train?{id,r,active,beat:r.moves?beatFor(r.id):0,prefer:prior?.id===id?prior.prefer:r.coach?cornerVoice:!!r.moves&&plans.voices?.[r.id]!==false,round:a.done,
   deck:live&&r.coach&&a.phase==='work'?coachDeck(r,a.done,id):null,slot:-1}:null;
- roundWake.sync(!!(wakeChoice&&train&&(active||preparing)));
+ if(a?.phase!=='road')roundWake.sync(!!(wakeChoice&&train&&(active||preparing)));
  if(!a)warning.reset();
  const clock=app.clock();
  if(train)warning.sample(clock,id,false);
@@ -5366,7 +5602,7 @@ function hintSignal(f,c,word,period,initial){
  if(!word||!c.tone||!c.running||c.error||document.visibilityState!=='visible')return;
  const canTap=()=>coachFrame===f&&f.active&&app.clock().running&&app.clock().tone&&document.visibilityState==='visible';
  const tap=()=>{if(canTap())play(initial?'firstTap':'tap')};
- if(f.prefer&&ringSpeech.ready()&&f.beat!==800&&word.length<=(period>=1500?9:4)){
+ if(f.prefer&&ringSpeech.ready()&&word.replace(/\s/g,'').length<=(period>=1500?9:period>=950?5:3)){
   if(ringSpeech.speak(word,period,tap))return;
  }
  tap();
@@ -5441,7 +5677,7 @@ function render(next=page,keep=false){
  else html=home(s);
  main.innerHTML=html;
  if(el('moveNow'))updateCue(app.clock());else follow=null;
- syncGuidance(s);
+ syncGuidance(s);gpsSync(s);
  mountCover();
  tickMinute();
  syncReviewTheme();
@@ -5461,6 +5697,7 @@ function syncLoop(){
 function timerStep(){
  const before=app.clock();if(!before.running)return;
  if(before.phase==='road'){
+  gpsPaint();
   const o=el('time');if(o){const t=runTime(before.elapsed);if(o.textContent!==t)o.textContent=t;o.classList.toggle('wideRun',before.elapsed>=3600)}
   return;
  }
@@ -5491,20 +5728,20 @@ function timerStep(){
 function lose(){
  quietBell();stopGuidance();
  if(page==='video'){releaseQueued(review,false);el('film')?.pause()}
- if(app.clock().phase==='road')return;
+ if(app.clock().phase==='road'){if(gpsWanted&&document.visibilityState!=='visible')gpsBreak();return}
  if(preparing){stopPrep();render('train')}
  cueEpoch++;if(app.pause('화면이 떠 있는 동안만 시간을 세요. 준비되면 이어서 시작해.'))render('train');
 }
 function observed(){
  tickMinute();
  if(page==='studio'&&studio?.working)return;
- if(!app.refreshStored()){if(app.clock().phase==='road')timerStep();return}
+ if(!app.refreshStored()){if(app.clock().phase==='road'){gpsSync(app.snapshot());timerStep()}return}
  cueEpoch++;
  if(page==='studio'||page==='video')return;
  if(page==='result'&&!app.snapshot().recent)render('record');else render(page,true);
 }
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')lose();else observed();});
-window.addEventListener('pagehide',()=>{if(review?.duo?.live)endRoom(review,'연결을 종료했어요.');lose()});window.addEventListener('blur',lose);
+window.addEventListener('pagehide',()=>{if(gpsWanted)gpsBreak();if(review?.duo?.live)endRoom(review,'연결을 종료했어요.');lose()});window.addEventListener('blur',lose);
 window.addEventListener('focus',observed);window.addEventListener('pageshow',observed);
 window.addEventListener('storage',e=>{if(e.key===null||e.key==='punch-era-training-v1'||e.key?.startsWith(RECORD_PREFIX))observed()});
 dlg.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='freeText'&&!e.isComposing){e.preventDefault();dlg.querySelector('[data-act="addFree"]')?.click()}});
@@ -5524,9 +5761,19 @@ document.addEventListener('click',event=>{
  if(page==='studio'&&studioPress(k))return;
  if(page==='video'&&reviewAction(k,b))return;
  if((k==='tryBell'||k==='ringLevel')&&!s.running){previewRing(b);return}
+ if(k==='gpsChoice'&&dlg.open&&draft&&roadKey(draft.base)){
+  gpsDraft=!gpsDraft;b.setAttribute('aria-pressed',String(gpsDraft));b.querySelector('span').textContent=gpsDraft?'켜짐':'꺼짐';return
+ }
+ if(k==='gpsSwitch'&&s.state.active?.phase==='road'&&!s.error){
+  if(gpsWanted){gpsBreak();gpsWanted=null;gpsNotice=''}
+  else gpsWanted=s.state.active.id;
+  gpsSync(s);return
+ }
+ if(k==='liveCoach'&&s.running){liveSpeak();return}
+ if((k==='listenMove'||k==='listenSet')&&!s.running){editorListen(k,b);return}
  if(k==='roadLap'){markRoadLap(s);return}
  if(k==='endRun'&&s.state.active?.phase==='road'&&!s.error){
-  const wasShort=s.elapsed<1;
+  const wasShort=s.elapsed<1;gpsStop();if(gps&&!wasShort)gpsPersist();
   if(s.state.tone)unlockAudio();
   const saved=app.finishRun(),now=app.snapshot();
   render(now.recent?'result':now.state.active?'train':'home');
@@ -5543,7 +5790,7 @@ document.addEventListener('click',event=>{
   case 'prefs':prefs(s);return;
   case 'tone':{
    const inside=dlg.open;
-   cueEpoch++;if(!s.state.tone)unlockAudio();
+   cueEpoch++;if(!s.state.tone){unlockAudio();ringSpeech.refresh();ringSpeech.retry()}
    if(s.state.tone)quietBell();
    app.setTone();
    const next=app.snapshot();
@@ -5557,7 +5804,7 @@ document.addEventListener('click',event=>{
   }
   case 'prepare':launchPlan(selected);return;
   case 'continue':case 'run':
-   if(s.state.tone)unlockAudio();
+   if(s.state.tone)unlockAudio();ringSpeech.refresh();ringSpeech.retry();
    app.useTimer(document.visibilityState==='visible');render('train');if(app.clock().running)focusButton('pause');return;
   case 'pause':{
    if(page!=='train'||!s.running||s.error)return;

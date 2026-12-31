@@ -1,13 +1,13 @@
 'use strict';
 const prefix='punch-era-boxing-tracker-';
-const name=prefix+'friends-8354b8cc31a6';
+const name=prefix+'friends-464bbae75ce4';
 const scope=self.registration.scope, home=new URL('index.html',scope).href;
-const urls=["icon-180.png","icon-192.png","icon-512.png","index.html","manifest.webmanifest","ring0.woff","ring1.woff","icon.svg","corner.svg","styles-c005d782bbd1.css","friends-b61da2734893.js"].map(path=>new URL(path,scope).href);
+const urls=["icon-180.png","icon-192.png","icon-512.png","index.html","manifest.webmanifest","ring0.woff","ring1.woff","icon.svg","corner.svg","styles-deb8720cc1a6.css","friends-d03ccf2d9cea.js"].map(path=>new URL(path,scope).href);
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const cache=await caches.open(name);
   await cache.addAll(urls.map(url=>new Request(url,{cache:'reload'})));
   const html=await (await cache.match(home)).text();
-  if(!html.includes('./friends-b61da2734893.js')||!html.includes('./styles-c005d782bbd1.css'))throw Error('Outdated release');
+  if(!html.includes('./friends-d03ccf2d9cea.js')||!html.includes('./styles-deb8720cc1a6.css'))throw Error('Outdated release');
   await self.skipWaiting();
 })()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{

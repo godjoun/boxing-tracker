@@ -2039,14 +2039,32 @@ const finishes={
  metal:{title:'실버',a:'#ffffff',b:'#94a4b9',dark:'#2a333f'},
  night:{title:'블루',a:'#7db4ff',b:'#7554f9',dark:'#161e47'}
 }
+const clamp=(n,min,max,def)=>Number.isFinite(n)?Math.min(max,Math.max(min,n)):def
 function look(b,raw=readLocal(b,'appearance',{})){
  const profile=isPhoto(b.user.photo)?b.user.photo:''
  const photo=raw?.custom===true&&isPhoto(raw.face)
  const name=typeof raw?.name==='string'&&raw.name.trim()?raw.name.trim().slice(0,32):b.myName||b.user.nick
- const theme=Object.keys(finishes).includes(raw?.theme)?raw.theme:'corner'
- const clamp=(n,min,max,def)=>Number.isFinite(n)?Math.min(max,Math.max(min,n)):def
- return {face:photo?raw.face:profile,custom:photo,name,theme,crop:clamp(raw?.crop,0,100,50),
-  zoom:clamp(raw?.zoom,100,190,100),bw:raw?.bw!==false}
+ const savedTheme=Object.keys(finishes).includes(raw?.theme)
+ const theme=savedTheme?raw.theme:'corner'
+ const legacy=photo&&savedTheme&&raw.frontStyle==null
+ const frontStyle=legacy||raw?.frontStyle==='poster'?'poster':'photo'
+ const crop=clamp(raw?.crop,0,100,50)
+ // The former single slider chose its axis using the decoded image's aspect ratio.
+ const fallback=crop===50?50:null
+ return {face:photo?raw.face:profile,custom:photo,name,theme,frontStyle,crop,
+  panX:clamp(raw?.panX,0,100,fallback),panY:clamp(raw?.panY,0,100,fallback),
+  zoom:clamp(raw?.zoom,100,190,100),bw:typeof raw?.bw==='boolean'?raw.bw:legacy}
+}
+// Shared by the crop controls, both card previews and the published image.
+function cropGeometry(width,height,o={}){
+ if(!(Number.isFinite(width)&&Number.isFinite(height)&&width>0&&height>0))throw Error('사진 크기를 확인해 주세요.')
+ const scale=Math.max(1080/width,1380/height)*clamp(o.zoom,100,190,100)/100
+ const w=Math.max(1080,width*scale),h=Math.max(1380,height*scale)
+ const overflowX=w-1080,overflowY=h-1380
+ const vertical=1080*height>=1380*width,crop=clamp(o.crop,0,100,50)
+ const panX=clamp(o.panX,0,100,vertical?50:crop)
+ const panY=clamp(o.panY,0,100,vertical?crop:50)
+ return {x:-overflowX*panX/100,y:-overflowY*panY/100,w,h,panX,panY,overflowX,overflowY}
 }
 const sans='"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif'
 const ring='Ring,"Arial Narrow",sans-serif'
@@ -2086,7 +2104,7 @@ async function crest(team){
  const kind=['tiger','wing','wave','bolt','wolf','falcon','mountain'][parseInt(team.id.slice(0,6),16)%7]
  return await load('data:image/svg+xml;charset=utf-8,'+encodeURIComponent(crestGraphic(kind).replace('width="100%" height="100%"','width="240" height="240"')))
 }
-function mainPhoto(g,photo,o){
+function mainPhoto(g,photo,o,crop){
  if(!photo){
   const t=finishes[o.theme]
   rect(g,0,0,1080,1380,gradient(g,40,60,500,1000,t.dark,'#0a0b10','#17171b','#07070a'))
@@ -2096,10 +2114,7 @@ function mainPhoto(g,photo,o){
   label(g,'B O X I N G    C L U B',536,778,42,682,WHITE,'center',ring,'700')
   return
  }
- const scale=Math.max(1080/photo.width,1380/photo.height)*o.zoom/100
- const w=photo.width*scale,h=photo.height*scale
- const shift=o.crop/100
- g.drawImage(photo,(1080-w)*(1080*photo.height>=1380*photo.width?.5:shift),(1380-h)*(1080*photo.height>=1380*photo.width?shift:.5),w,h)
+ g.drawImage(photo,crop.x,crop.y,crop.w,crop.h)
  if(o.bw&&o.face){
    const pixels=g.getImageData(0,0,1080,1380),p=pixels.data
    for(let i=0;i<p.length;i+=4)p[i]=p[i+1]=p[i+2]=p[i]*.299+p[i+1]*.587+p[i+2]*.114
@@ -2126,10 +2141,11 @@ function cardCanvas(){
  const c=document.createElement('canvas');c.width=1080;c.height=1380;c.setAttribute('aria-hidden','true');return c
 }
 const code=()=>'PE  /  CLUB'
-function front(book,o,photo,badge){
+function front(book,o,photo,badge,crop){
  const c=cardCanvas(),g=c.getContext('2d')
+ mainPhoto(g,photo,o,crop)
+ if(photo&&o.frontStyle==='photo')return c
  const f=finishes[o.theme],metal=o.theme==='metal',night=o.theme==='night'
- mainPhoto(g,photo,o)
  rect(g,0,0,1080,1380,gradient(g,0,0,0,1380,'#030408c7','#0b0b0c05','#0000','#02030429','#060609eb','#050507'))
  if(night)rect(g,0,0,1080,1380,gradient(g,0,1350,550,-750,'#331b90bf','#11206446','#11206400'))
  const accent=gradient(g,80,900,790,420,f.a,f.b)
@@ -2238,7 +2254,7 @@ function back(book,o,rows,shown){
    label(g,r.date.split('-').join('.'),right,y,44,297,'#e0e0e0','right',mono,'500')
    label(g,fitNote(g,r.text,926),left,y+69,53,926,inkWhite,'left',sans,'600')
  })
- if(!rows.length)label(g,shown?'표시할 경력이 없어요':'아직 등록한 경력이 없어요',540,887,52,860,'#eeeeee','center',sans,'600')
+ if(!rows.length&&!shown)label(g,'아직 등록한 경력이 없어요',540,887,52,860,'#eeeeee','center',sans,'600')
  rect(g,left,1150,928,3,'#eeeeee')
  printBars(g)
  label(g,code(book),right,1242,53,398,inkWhite,'right',mono,'600')
@@ -2246,14 +2262,16 @@ function back(book,o,rows,shown){
  return c
 }
 async function artwork(book,o=look(book),shown=false){
- const [photo,badge]=await Promise.all([o.face?load(o.face):null,crest(book.team).catch(()=>null),readyFont('italic 700 50px Ring'),readyFont('700 50px Ring')])
+ const clean=o.face&&o.frontStyle==='photo'
+ const [photo,badge]=await Promise.all([o.face?load(o.face):null,clean?null:crest(book.team).catch(()=>null),readyFont('italic 700 50px Ring'),readyFont('700 50px Ring')])
+ const crop=photo?cropGeometry(photo.width,photo.height,o):null
  const list=facts(book,shown)
  const names=o.name+' · '+(book.team?.name||'개인')
  const stats='개인 스파링 '+book.era.events.length+'회, 마친 라운드 '+book.era.rounds+'개, 함께한 친구 '+book.era.people.length+'명'
- return {faces:[front(book,o,photo,badge),back(book,o,list,shown)],labels:[names,[names,stats,...list.map(l=>l.date+' '+l.label+' '+l.source+(l.visible===false?' 나만 보기':'')+' '+l.text)].join(' · ')]}
+ return {crop,faces:[front(book,o,photo,badge,crop),back(book,o,list,shown)],labels:[clean?'명패 앞면 사진':names,[names,stats,...list.map(l=>l.date+' '+l.label+' '+l.source+(l.visible===false?' 나만 보기':'')+' '+l.text)].join(' · ')]}
 }
 
-return {finishes,look,facts,artwork}
+return {finishes,look,cropGeometry,facts,artwork}
 })();
 parts["cardlink.js"]=(function(){
 const {API_BASE}=parts["endpoint.js"];
@@ -2271,12 +2289,13 @@ async function jpeg(face){
  }
  throw Error('사진을 줄일 수 없어요. 다른 사진으로 시도해 주세요.')
 }
-async function call(book,action,faces){
+async function call(book,action,faces,valid){
  const headers={'X-PE-Device':JSON.parse(localStorage.getItem('pe.friends.v1.key')),'X-PE-Room':book.roomId,'X-Card-Action':action}
  let body
  if(faces){
    const bytes=await Promise.all(faces.map(jpeg))
    headers['X-Front-Bytes']=String(bytes[0].size)
+   if(!valid())throw Object.assign(Error('명패 정보가 변경됐어요. 앞뒷면을 다시 확인하세요.'),{stale:true})
    body=new Blob(bytes,{type:'application/octet-stream'})
  }
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),25000)
@@ -2287,7 +2306,7 @@ async function call(book,action,faces){
    return info.path?(API_BASE||location.origin)+info.path:''
  }finally{clearTimeout(timer)}
 }
-async function show(book,faces){
+async function show(book,faces,stillCurrent){
  const dlg=prepareDialog(document.createElement('dialog'))
  dlg.className='linkPanel'
  dlg.setAttribute('aria-label','명패 링크 관리')
@@ -2304,7 +2323,7 @@ async function show(book,faces){
    box.textContent=''
    msg.textContent=action==='publish'?'명패 링크를 만드는 중이에요…':action==='revoke'?'공유를 중지하는 중이에요…':'링크를 확인하고 있어요…'
    try{
-     const link=await call(book,action,action==='publish'?faces:null)
+     const link=await call(book,action,action==='publish'?faces:null,()=>dlg.open&&stillCurrent())
      if(!dlg.open)return
      if(action==='current'&&faces){
        if(!link)return update('publish')
@@ -2318,17 +2337,18 @@ async function show(book,faces){
      const input=document.createElement('input')
      input.readOnly=true;input.value=link;input.setAttribute('aria-label','공유 링크');input.onclick=()=>input.select();box.append(input)
      const copy=async()=>{try{await navigator.clipboard.writeText(link);msg.textContent='복사했어요. 카톡 대화방에 붙여 넣으세요.'}catch{input.focus();input.select();msg.textContent='주소를 길게 눌러 복사하세요.'}}
-     if(navigator.share)button('공유하기','btn red',async()=>{try{await navigator.share({title:'PUNCH ERA · 내 명패',url:link})}catch(err){if(err.name!=='AbortError')await copy()}})
+     if(navigator.share)button('친구에게 보내기','btn red',async()=>{try{await navigator.share({title:'PUNCH ERA · 내 명패',url:link})}catch(err){if(err.name!=='AbortError')await copy()}})
      button('링크 복사','btn dark',copy)
      button('공유 중지','quiet danger',()=>{box.textContent='';msg.textContent='이 링크를 닫을까요? 친구도 더 이상 열 수 없어요.';button('공유 중지하기','btn red',()=>update('revoke'));button('취소','quiet',()=>{faces=null;update('current')})})
-   }catch{
+   }catch(e){
+     if(e.stale){faces=null;msg.textContent=e.message;return}
      faces=null;msg.textContent='처리 결과를 확인하지 못했어요. 연결 후 공유 상태를 다시 확인해 주세요.'
      button('공유 상태 확인','btn dark',()=>update('current'))
    }
  }
  await update('current')
 }
-const publishCard=(book,front,back)=>show(book,[front,back])
+const publishCard=(book,front,back,valid)=>show(book,[front,back],valid)
 const manageCard=book=>show(book,null)
 
 return {publishCard,manageCard}
@@ -2336,7 +2356,7 @@ return {publishCard,manageCard}
 parts["realcard.js"]=(function(){
 const {bindTurn}=parts["turn-card.js"];
 const {prepareDialog,putNode}=parts["cardcompat.js"];
-const {btn:appBtn,icon,esc}=parts["ui.js"];
+const {btn:appBtn,icon,esc,wordmark,tick,input}=parts["ui.js"];
 const {readPhoto}=parts["cardmedia.js"];
 const {artwork,look,finishes}=parts["pass-art.js"];
 const {entryList,openEntry}=parts["ledger.js"];
@@ -2355,10 +2375,64 @@ function deck(){
 function picks(o){
  return '<div class="passStyles" role="group" aria-label="카드 디자인">'+Object.entries(finishes).map(([key,f])=>'<button type="button" data-finish="'+key+'" aria-pressed="'+(o.theme===key)+'"><i style="background:linear-gradient(125deg,'+f.a+','+f.b+')"></i>'+f.title+'</button>').join('')+'</div>'
 }
+const picture='<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m3 17 5-4 3 3 5-6 5 6"/></svg>'
+const camera=icon('cam',21)
+const takeInputs=()=>'<input data-photo-src="camera" type="file" aria-label="카메라로 촬영" accept="image/*" capture="user" hidden><input data-photo-src="album" type="file" aria-label="사진 보관함" accept="image/*" hidden>'
+const pickButtons=()=>'<div class="photoChoices"><button type="button" class="btn dark" data-pick="camera">'+camera+'사진 찍기</button><button type="button" class="btn soft" data-pick="album">'+picture+'앨범에서 선택</button></div>'
+const addPhoto=src=>({face:src,custom:true,crop:50,panX:50,panY:50,zoom:100,frontStyle:'photo',bw:false})
+function bindPhotos(root,accept,busy,fail){
+ root.querySelectorAll('[data-pick]').forEach(btn=>btn.onclick=()=>root.querySelector('[data-photo-src="'+btn.dataset.pick+'"]').click())
+ for(const input of root.querySelectorAll('[data-photo-src]'))input.onchange=async()=>{
+   const file=input.files?.[0]
+   if(!file)return
+   input.value=''
+   busy(true)
+   try{
+     const value=await readPhoto(file)
+     if(!root.isConnected)return
+     if(!isPhoto(value))throw Error('더 작은 사진을 선택해 주세요.')
+     await accept(value)
+   }catch(e){fail(e.message||'사진을 다시 골라 주세요.')}
+   finally{busy(false)}
+ }
+}
+function firstCard(){
+ const mobile=location.origin==='https://punch-era-friends.sinjoun16.chatgpt.site'
+ return '<div class="firstPass"><header>'+wordmark+'<span id="partner" hidden></span><small id="ready" role="status">연결 확인 중</small></header>'+
+ '<h1>내 사진으로 명패 만들기</h1><p>앞면엔 사진 한 장, 뒷면엔 내 이름과 복싱 기록이 담겨요.</p>'+
+ (mobile?'<a class="existingPass" href="https://godjoun.github.io/boxing-tracker/?view=card" referrerpolicy="no-referrer">이미 명패가 있다면 기존 앱에서 열기 ↗</a>':'')+
+ '<form data-form="start" data-card-start autocomplete="off">'+
+ '<div class="startPhoto"><div class="photoAim">'+picture+'<b>명패 앞면</b></div><img hidden alt="선택한 사진"></div>'+
+ takeInputs()+pickButtons()+'<small class="photoHelp" role="status">링크를 만들기 전까지 사진은 이 기기에만 남아요.</small>'+
+ input('nick','닉네임','',12,'명패에 넣을 이름')+
+ tick('adult','만 19세 이상이며, 체육관에서 지도자와 함께하는 교류에만 참여할게요.')+
+ '<p class="error" role="alert" hidden></p><button type="submit" class="btn red wide" disabled>내 명패 만들기</button>'+
+ '<small>이 브라우저에 내 모임이 새로 생겨요. 친구 모임에 가입하거나 명패를 자동으로 보내지 않아요.</small></form>'+
+ '<a class="quiet" href="./">홈으로</a></div>'
+}
+function bindFirstCard(root){
+ const form=root.querySelector('form'),pic=form.querySelector('img'),msg=form.querySelector('[role=status]'),error=form.querySelector('.error')
+ bindPhotos(form,photo=>{
+   form.cardImage=photo;pic.src=photo;pic.hidden=false;form.querySelector('.photoAim').hidden=true
+   msg.textContent='명패를 만든 뒤 사진 위치와 크기를 조절할 수 있어요.'
+ },loading=>{
+   if(loading){form.dataset.reading='yes';error.hidden=true;msg.textContent='사진을 준비하고 있어요…'}
+   else delete form.dataset.reading
+   form.querySelectorAll('[data-pick]').forEach(b=>b.disabled=loading)
+   form.querySelector('[type=submit]').disabled=loading||!form.cardImage
+ },text=>{error.hidden=false;error.textContent=text;msg.textContent='다른 사진을 선택해 주세요.'})
+}
+function applyFirstPhoto(book,src){
+ if(!isPhoto(src))throw Error('사진을 다시 선택해 주세요.')
+ saveLocal(book,'appearance',addPhoto(src),{})
+}
 function cardPage(book){
+ const hasPhoto=!!look(book).face
+ const controls=hasPhoto?'<div class="passActions">'+btn('showPass',eye+'공유 미리보기','btn dark')+btn('editCard',camera+'사진 변경','btn soft','photo')+'</div>':
+ '<div class="photoStart"><h2>내 사진을 앞면에 담아보세요</h2>'+takeInputs()+pickButtons()+'<p class="error" role="alert" hidden></p>'+btn('showPass','사진 없이 공유하기','quiet')+'</div>'
  return '<div data-card-panel><div class="row pgtitle"><h1>내 명패</h1>'+btn('editCard',paper+'카드 편집','quiet')+'</div>'+
- '<section class="passZone">'+deck()+'<div class="passActions">'+btn('showPass',eye+'명패 공유','btn dark')+btn('editCard',icon('cam',19)+'사진 변경','btn soft','photo')+'</div>'+
- '<small>명패 편집 내용과 일기는 이 기기에만 저장돼요.</small>'+appBtn('manageCard','공유 관리','quiet')+'</section>'+entryList(book)+'</div>'
+ '<section class="passZone">'+(hasPhoto?deck()+controls:controls+deck())+
+ '<div class="passNote"><small>공유할 사진은 이 기기에서 편집해요.</small>'+appBtn('manageCard','공유 관리','quiet')+'</div></section>'+entryList(book)+'</div>'
 }
 const mounted=new WeakSet()
 function mountCard(book,onChange){
@@ -2366,12 +2440,17 @@ function mountCard(book,onChange){
  if(!panel||mounted.has(panel))return
  mounted.add(panel)
  const card=mountPass(panel,book)
+ const initial=panel.querySelector('.photoStart')
+ if(initial)bindPhotos(initial,src=>customize(book,onChange,src),loading=>{
+   if(loading)initial.querySelector('.error').hidden=true
+   panel.querySelectorAll('[data-pick],[data-card-action]').forEach(b=>b.disabled=loading)
+ },reason=>{const err=initial.querySelector('.error');err.hidden=false;err.textContent=reason})
  panel.addEventListener('click',e=>{
    const action=e.target.closest('[data-card-action]')
    if(!action||!panel.contains(action))return
    const key=action.dataset.cardAction,id=action.dataset.id
-   if(key==='editCard')customize(book,onChange,id==='photo')
-   if(key==='showPass')showPass(book,card.reverse)
+   if(key==='editCard')customize(book,onChange,'',id==='photo')
+   if(key==='showPass')showPass(book)
    if(key==='cardLog')openEntry(book,id,onChange)
  })
  return card.ready
@@ -2426,12 +2505,12 @@ function modal(title,cls,body){
  dlg.showModal()
  return dlg
 }
-async function showPass(book,backFirst=false){
+async function showPass(book){
  // A user may have made a note private in another tab during preview.
  const readVersion=()=>JSON.stringify([readLocal(book,'appearance',{}),readLocal(book,'journal',[])])
  const initialVersion=readVersion()
- const d=modal('공유할 명패','passShow',deck()+'<div class="passSave"><small>링크가 있으면 누구나 사진, 이름, 팀, 집계와 공개로 선택한 기록을 볼 수 있어요.</small><div class="passSend"><a aria-disabled="true">앞면 저장</a><button type="button" class="btn red" data-publish disabled>링크 만들기</button></div><span role="status"></span></div>')
- const card=mountPass(d,book,look(book),true,backFirst)
+ const d=modal('친구에게 보이는 명패','passShow',deck()+'<div class="passSave"><small>링크를 가진 누구나 앞면 사진과 뒷면의 이름·팀·훈련 집계·공개 기록을 볼 수 있어요.</small><div class="passSend"><a aria-disabled="true">앞면 저장</a><button type="button" class="btn red" data-publish disabled>링크 만들기</button></div><span role="status"></span></div>')
+ const card=mountPass(d,book,look(book),true,false)
  const save=d.querySelector('a'),msg=d.querySelector('[role=status]'),urls=[]
  function sync(){
   const back=card.reverse,index=Number(back)
@@ -2460,7 +2539,7 @@ async function showPass(book,backFirst=false){
   try{
    // Only the separate public render can supply these canvases.
    d.close()
-   await publishCard(book,exported.faces[0],exported.faces[1])
+   await publishCard(book,exported.faces[0],exported.faces[1],()=>initialVersion===readVersion())
   }catch{
    window.alert('링크를 만들지 못했어요. 잠시 후 다시 시도해 주세요.')
   }
@@ -2482,64 +2561,98 @@ async function showPass(book,backFirst=false){
   if(save.hasAttribute('href'))msg.textContent='저장을 요청했어요.'
  }
 }
-function customize(book,after,pick=false){
+function customize(book,after,selected='',pickNow=false){
  const prior=readLocal(book,'appearance',{})
  const o=look(book,prior)
- const d=modal('카드 편집','passEditor','<div class="passEditScroll">'+deck()+picks(o)+
- '<input type="file" accept="image/*" hidden><div class="passPhotoBtns"><button data-select>'+icon('cam',19)+'사진 고르기</button><button class="quiet" data-original>프로필로 복원</button></div>'+
- '<div class="cropControls"><label>사진 위치<input type="range" min="0" max="100" value="'+o.crop+'" data-crop></label><label>확대<input type="range" min="100" max="190" value="'+o.zoom+'" data-zoom></label><label><input type="checkbox" '+(o.bw?'checked':'')+'> 흑백 사진</label></div>'+
- '<label class="field">카드 이름<input type="text" maxlength="16" value="'+esc(o.name)+'" autocomplete="off"></label>'+
- '<small>이름과 사진은 명패에만 적용돼요. 모임에서는 '+esc(book.user.nick)+'으로 보여요. 링크를 만들기 전까지 이 기기에만 저장돼요.</small></div>'+
- '<div class="passApply"><p role="alert" hidden class="error"></p><button class="btn dark wide">명패에 적용</button></div>')
+ if(selected)Object.assign(o,addPhoto(selected))
+ const d=modal('명패 편집','passEditor','<div class="passEditScroll">'+deck()+
+ '<div class="photoModes" aria-label="앞면 스타일" role="group"><button data-mode="photo">사진만</button><button data-mode="poster">포스터</button></div>'+
+ '<div class="cropControls"><label>확대<input type="range" min="100" max="190" data-zoom></label>'+
+ '<label>좌우<input type="range" min="0" max="100" data-pan="panX"></label>'+
+ '<label>상하<input type="range" min="0" max="100" data-pan="panY"></label>'+
+ '<div class="row"><label><input type="checkbox" '+(o.bw?'checked':'')+'> 흑백</label><button class="quiet" data-reset>원래 구도로</button></div></div>'+
+ picks(o)+takeInputs()+pickButtons()+
+ '<button class="quiet wide" data-original>'+(isPhoto(book.user.photo)?'프로필 사진으로 복원':'명패 사진 빼기')+'</button>'+
+ '<label class="field">명패 이름<input type="text" maxlength="16" value="'+esc(o.name)+'" autocomplete="off"></label>'+
+ '<small>이름과 사진은 명패에만 적용돼요. 기존 공유 링크는 새로 만들 때까지 그대로예요.</small></div>'+
+ '<div class="passApply"><p role="alert" hidden class="error"></p><div><button class="btn soft" data-apply>저장</button><button class="btn red" data-check>저장 후 미리보기</button></div></div>')
  const $=s=>d.querySelector(s)
- const card=mountPass(d,book,o)
- const file=$('[type=file]'),name=$('[type=text]'),save=$('.passApply button'),err=$('.error')
+ const name=$('[type=text]'),err=$('.error'),zoom=$('[data-zoom]'),bw=$('[type=checkbox]')
+ const pan=[...d.querySelectorAll('[data-pan]')]
  const fail=text=>{err.textContent=text;err.hidden=false}
- const select=$('[data-select]'),original=$('[data-original]')
- const updateChoice=()=>{
-   $('.cropControls').hidden=!o.face
-   original.hidden=!o.custom
-   $('[data-zoom]').value=o.zoom;$('[data-crop]').value=o.crop
+ let busy=false,rendering=true,good=false,raf=0,revision=0
+ const controls=()=>{
+   for(const b of d.querySelectorAll('.passApply button'))b.disabled=busy||rendering||!good
+   for(const b of d.querySelectorAll('[data-pick],[data-original]'))b.disabled=busy
  }
- updateChoice()
- for(const b of d.querySelectorAll('[data-finish]'))b.onclick=()=>{
-   o.theme=b.dataset.finish;card.front()
-   for(const a of d.querySelectorAll('[data-finish]'))a.setAttribute('aria-pressed',String(a===b))
-   card.update()
+ const sync=()=>{
+   $('.cropControls').hidden=$('.photoModes').hidden=!o.face
+   $('[data-original]').hidden=!o.custom
+   $('.passStyles').hidden=!!o.face&&o.frontStyle==='photo'
+   for(const b of d.querySelectorAll('[data-finish]'))b.setAttribute('aria-pressed',String(o.theme===b.dataset.finish))
+   for(const b of d.querySelectorAll('[data-mode]'))b.setAttribute('aria-pressed',String(o.frontStyle===b.dataset.mode))
+   zoom.value=o.zoom;bw.checked=o.bw
+   controls()
  }
- let raf
- function queue(){cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(d.open)card.update()})}
- name.oninput=()=>{err.hidden=true;o.name=name.value.trim();queue()}
- select.onclick=()=>file.click()
- original.onclick=()=>{o.face=isPhoto(book.user.photo)?book.user.photo:'';o.custom=false;o.zoom=100;o.crop=50;err.hidden=true;card.front();updateChoice();card.update()}
- $('[data-crop]').oninput=e=>{o.crop=Number(e.target.value);card.front();queue()}
- $('[data-zoom]').oninput=e=>{o.zoom=Number(e.target.value);card.front();queue()}
- $('[type=checkbox]').onchange=e=>{o.bw=e.target.checked;card.front();card.update()}
- file.onchange=async()=>{
-  const f=file.files?.[0];if(!f)return
-  file.value='';err.hidden=true
-  save.disabled=select.disabled=original.disabled=true
-  try{
-   const value=await readPhoto(f)
+ function ready(art){
    if(!d.open)return
-   if(!isPhoto(value))throw Error('더 작은 사진을 선택해 주세요.')
-   o.face=value;o.custom=true;o.zoom=100;o.crop=50;card.front()
-   updateChoice();await card.update()
-  }catch(e){fail(e.message)}
-  finally{save.disabled=select.disabled=original.disabled=false}
+   good=!!art;rendering=false
+   for(const el of pan){
+     const key=el.dataset.pan
+     const overflow=key==='panX'?'overflowX':'overflowY'
+     el.parentElement.hidden=!art?.crop||art.crop[overflow]<1
+     el.value=art?.crop?.[key]??50
+   }
+   controls()
  }
- save.onclick=()=>{
-  if(!o.name)return fail('카드 이름을 입력해 주세요.')
-  if($('.passTurn').disabled)return fail('사진이 표시된 후 적용해 주세요.')
-  const next={...o,face:o.custom?o.face:'',name:o.name===(book.myName||book.user.nick)?'':o.name}
-  try{saveLocal(book,'appearance',next,prior)}
-  catch(e){return fail(e.message)}
-  d.close();after()
+ const card=mountPass(d,book,o)
+ // Re-enable saving after an explicit image retry, too.
+ $('.passDeck').addEventListener('artready',e=>{if(!raf)ready(e.detail)})
+ card.ready.then(art=>{if(!revision)ready(art)})
+ function paint(front=true){
+   err.hidden=true;rendering=true
+   if(front)card.front()
+   const id=++revision
+   sync()
+   cancelAnimationFrame(raf)
+   raf=requestAnimationFrame(async()=>{
+     raf=0
+     if(!d.open)return
+     const art=await card.update()
+     if(id===revision)ready(art)
+   })
  }
- if(pick)file.click()
+ sync()
+ for(const b of d.querySelectorAll('[data-mode]'))b.onclick=()=>{o.frontStyle=b.dataset.mode;paint()}
+ for(const b of d.querySelectorAll('[data-finish]'))b.onclick=()=>{o.theme=b.dataset.finish;paint()}
+ for(const el of pan)el.oninput=()=>{o[el.dataset.pan]=Number(el.value);paint()}
+ zoom.oninput=()=>{o.zoom=Number(zoom.value);paint()}
+ bw.onchange=()=>{o.bw=bw.checked;paint()}
+ $('[data-reset]').onclick=()=>{o.zoom=100;o.panX=o.panY=o.crop=50;paint()}
+ name.oninput=()=>{o.name=name.value.trim();paint(false)}
+ $('[data-original]').onclick=()=>{
+   Object.assign(o,addPhoto(isPhoto(book.user.photo)?book.user.photo:''),{custom:false});paint()
+ }
+ bindPhotos(d,src=>{
+   if(!d.open)return
+   Object.assign(o,addPhoto(src));paint()
+   $('.passEditScroll').scrollTop=0
+ },state=>{busy=state;if(state)err.hidden=true;controls()},fail)
+ function apply(preview){
+   if(busy||rendering||!good)return
+   if(!o.name){fail('명패 이름을 입력해 주세요.');name.focus();return}
+   const next={...o,face:o.custom?o.face:'',name:o.name===(book.myName||book.user.nick)?'':o.name}
+   try{saveLocal(book,'appearance',next,prior)}
+   catch(e){return fail(e.message)}
+   d.close();after()
+   if(preview)showPass(book)
+ }
+ $('[data-apply]').onclick=()=>apply(false)
+ $('[data-check]').onclick=()=>apply(true)
+ if(pickNow)$('.photoChoices').scrollIntoView({block:'center'})
 }
 
-return {cardPage,mountCard}
+return {firstCard,bindFirstCard,applyFirstPhoto,cardPage,mountCard}
 })();
 parts["realalbum.js"]=(function(){
 const {prepareDialog}=parts["cardcompat.js"];
@@ -3151,7 +3264,7 @@ const {makeStory}=parts["story.js"];
 let story,partnerId='',reverseStory=true,reversePair=true
 const {API_BASE}=parts["endpoint.js"];
 const {eraFor}=parts["era.js"];
-const {cardPage,mountCard}=parts["realcard.js"];
+const {cardPage,mountCard,firstCard,bindFirstCard,applyFirstPhoto}=parts["realcard.js"];
 const {albumPage,mountAlbum}=parts["realalbum.js"];
 const {manageCard}=parts["cardlink.js"];
 const {prepareDialog}=parts["cardcompat.js"];
@@ -3257,7 +3370,9 @@ async function sync(force=false){
 }
 function welcome(){
  app.classList.toggle('onHome',false)
- app.innerHTML=onboarding({joining,teamArg,last})
+ const first=view==='profileCard'&&!joining&&!last
+ app.innerHTML=first?firstCard():onboarding({joining,teamArg,last})
+ if(first)bindFirstCard(app)
  mountWelcome()
  window.scrollTo(0,0)
 }
@@ -3278,7 +3393,17 @@ async function boot(){
     if(joinToken&&teamArg&&!myTeam())panel('팀 초대','<p>지금 모임의 친구가 팀 가입을 제안했어요. 이 계정으로 참여할까요?</p>'+btn('joinKnown','팀 가입하기','btn red wide'))
     else if(joinToken)notify('이미 참여한 모임이에요.')
   }catch(e){
-    if([403,404].includes(e.status)){delete saved[target];store('rooms',saved);if(target===last){last=Object.keys(saved)[0]||'';store('last',last)}if(joining)return welcome();return gate('모임을 찾을 수 없어요',e.message)}
+    if([403,404].includes(e.status)){
+      delete saved[target];store('rooms',saved)
+      if(target===last){last=Object.keys(saved)[0]||'';store('last',last)}
+      if(joining)return welcome()
+      // A card link never invites someone into the sender's room.
+      if(view==='profileCard'&&!roomArg&&!joinToken){
+        if(!last)return welcome()
+        return gate('이전 모임을 열 수 없어요','시작 화면에서 다른 모임의 내 명패를 확인해 주세요.')
+      }
+      return gate('모임을 찾을 수 없어요',e.message)
+    }
     app.innerHTML=`<div class="pad">${empty('sync','연결을 확인해 주세요',e.message,btn('reload','다시 연결','btn dark'))}</div>`
   }
 }
@@ -3663,8 +3788,17 @@ document.addEventListener('submit',e=>{
  e.preventDefault();if(saving)return
  const d=Object.fromEntries(new FormData(f)),{id,version}=f.dataset
  if(kind==='start'){
+   const picked=f.cardImage
+   if(f.hasAttribute('data-card-start')&&(!picked||f.dataset.reading))return showError('사진을 선택하고 잠시 기다려 주세요.')
    send(joining?'join':'create',{nick:d.nick,adult:!!d.adult,teamInvite:teamArg,token:joining?joinToken:undefined,room:joining?roomArg:undefined},()=>{
-     const invited=joining;clearURL();go(teamArg&&invited?'teams':!invited&&view==='profileCard'?'profileCard':'home')
+     const invited=joining;clearURL()
+     if(picked&&!invited){
+       const b=book()
+       try{applyFirstPhoto(b,picked)}catch(e){go('profileCard');notify(e.message);return}
+       go('profileCard')
+       return
+     }
+     go(teamArg&&invited?'teams':!invited&&view==='profileCard'?'profileCard':'home')
      if(!invited)setTimeout(()=>{if(R&&!sheet.open&&view==='home')invitation()},0)
      else notify('모임에 들어왔어요.')
    })

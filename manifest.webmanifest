@@ -7,8 +7,8 @@
   "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#ffffff",
-  "description": "혼자 하는 복싱 훈련과 라운드 기록",
+  "theme_color": "#101113",
+  "description": "친구와 함께하는 스파링, 팀 교류와 나의 복서 명패",
   "icons": [
     {
       "src": "./icon-192.png",

@@ -1,13 +1,13 @@
 'use strict';
 const prefix='punch-era-boxing-tracker-';
-const name=prefix+'friends-f0f48507484f';
+const name=prefix+'friends-a717ced7d712';
 const scope=self.registration.scope, home=new URL('index.html',scope).href;
-const urls=["icon-180.png","icon-192.png","icon-512.png","index.html","manifest.webmanifest","ring0.woff","ring1.woff","icon.svg","corner.svg","styles-b2e200fca3a2.css","friends-5548314c776d.js","heavy-bag-9cbf319f731a.webp","gym-4e920b7b84e0.webp","touch-gloves-a10216ca0d87.webp","duo-7d6853b8dae8.webp","team-79e4e7b58a39.webp","record-header-e38ac0cf3fe8.webp"].map(path=>new URL(path,scope).href);
+const urls=["icon-180.png","icon-192.png","icon-512.png","index.html","manifest.webmanifest","ring0.woff","ring1.woff","icon.svg","corner.svg","styles-f71f98185518.css","friends-1a8aadfb0128.js","heavy-bag-9cbf319f731a.webp","gym-4e920b7b84e0.webp","touch-gloves-a10216ca0d87.webp","duo-7d6853b8dae8.webp","team-79e4e7b58a39.webp","record-header-e38ac0cf3fe8.webp"].map(path=>new URL(path,scope).href);
 self.addEventListener('install',e=>e.waitUntil((async()=>{
   const cache=await caches.open(name);
   await cache.addAll(urls.map(url=>new Request(url,{cache:'reload'})));
   const html=await (await cache.match(home)).text();
-  if(!html.includes('./friends-5548314c776d.js')||!html.includes('./styles-b2e200fca3a2.css'))throw Error('Outdated release');
+  if(!html.includes('./friends-1a8aadfb0128.js')||!html.includes('./styles-f71f98185518.css'))throw Error('Outdated release');
   await self.skipWaiting();
 })()));
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
@@ -16,7 +16,7 @@ self.addEventListener('activate',e=>e.waitUntil((async()=>{
 })()));
 self.addEventListener('message',e=>{
  if(e.data==='punch-era:version'&&e.source?.url?.startsWith(scope)){
-   e.source.postMessage({type:'punch-era:version',script:'./friends-5548314c776d.js'});
+   e.source.postMessage({type:'punch-era:version',script:'./friends-1a8aadfb0128.js'});
  }
 });
 self.addEventListener('fetch',e=>{
